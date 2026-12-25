@@ -1,0 +1,8 @@
+{
+  "name": "Remix منصة التكليف البحثي للقبالة — PDF",
+  "description": "أداة متكاملة لتصميم وتعديل وتصدير تكليف الهيكل التنظيمي وبطاقة الوصف الوظيفي للقابلات كملف PDF جاهز للطباعة أو صور موقعة باسم الطالبة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
