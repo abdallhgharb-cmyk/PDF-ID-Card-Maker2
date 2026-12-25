@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import { ACCENT_PALETTES } from '../data/defaultReport';
 import { AccentTheme, IncludedSections, ReportData } from '../types/report';
@@ -21,6 +21,20 @@ export const EditorDrawer: React.FC<EditorDrawerProps> = ({
   onReset,
 }) => {
   const [section, setSection] = useState<DrawerSection>('student');
+
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -174,7 +188,7 @@ export const EditorDrawer: React.FC<EditorDrawerProps> = ({
                         type="checkbox"
                         checked={data.includedSections[key]}
                         onChange={() => toggleSection(key)}
-                        className="w-4 h-4 accent-[#0F5C6E]"
+                        className="w-4 h-4 accent-[var(--accent)]"
                       />
                     </label>
                   ))}
@@ -357,23 +371,30 @@ interface FieldProps {
   rows?: number;
 }
 
-const Field: React.FC<FieldProps> = ({ label, value, onChange, multiline = false, rows = 3 }) => (
-  <div>
-    <label className="block text-xs font-medium text-[#43555C] mb-1.5">{label}</label>
-    {multiline ? (
-      <textarea
-        rows={rows}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full border border-[#CFD8DC] rounded-md px-3 py-2 text-sm text-[#142329] leading-relaxed focus:outline-none focus:border-[#0F5C6E]"
-      />
-    ) : (
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full border border-[#CFD8DC] rounded-md px-3 py-2 text-sm text-[#142329] focus:outline-none focus:border-[#0F5C6E]"
-      />
-    )}
-  </div>
-);
+const Field: React.FC<FieldProps> = ({ label, value, onChange, multiline = false, rows = 3 }) => {
+  const fieldId = useId();
+  return (
+    <div>
+      <label htmlFor={fieldId} className="block text-xs font-medium text-[#43555C] mb-1.5">
+        {label}
+      </label>
+      {multiline ? (
+        <textarea
+          id={fieldId}
+          rows={rows}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full border border-[#CFD8DC] rounded-md px-3 py-2 text-sm text-[#142329] leading-relaxed focus:outline-none focus:border-[var(--accent)]"
+        />
+      ) : (
+        <input
+          id={fieldId}
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="w-full border border-[#CFD8DC] rounded-md px-3 py-2 text-sm text-[#142329] focus:outline-none focus:border-[var(--accent)]"
+        />
+      )}
+    </div>
+  );
+};

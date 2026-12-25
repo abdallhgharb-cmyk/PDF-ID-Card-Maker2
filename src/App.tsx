@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -20,6 +20,7 @@ import { ACCENT_PALETTES, DEFAULT_REPORT_DATA, formatStudentCreditLine } from '.
 import { AccentTheme, ActiveTab, ReportData, UploadedImageItem } from './types/report';
 import { generateColoredPdf, GeneratedPdfResult } from './utils/canvasPdfGenerator';
 import { buildPlainTextReport, downloadOrgChartPng } from './utils/exportUtils';
+import { computeResponsiveZoom } from './utils/reportHelpers';
 
 const STORAGE_KEY = 'fatima_midwifery_assignment_v2';
 
@@ -65,10 +66,11 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('preview');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [zoom, setZoom] = useState<number>(() =>
-    typeof window !== 'undefined' && window.innerWidth < 860
-      ? Math.max(0.42, Number(((window.innerWidth - 28) / 794).toFixed(2)))
-      : 0.92
+    typeof window !== 'undefined' ? computeResponsiveZoom(window.innerWidth) : 0.92
   );
+  const manualZoomRef = useRef(false);
+  const quotaWarnedRef = useRef(false);
+  const activeBlobUrlRef = useRef<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [printTipOpen, setPrintTipOpen] = useState(false);
@@ -83,12 +85,44 @@ export default function App() {
     document.documentElement.setAttribute('data-accent', data.accent);
   }, [data.accent]);
 
+  // Keep preview zoom fitted cleanly on resize/orientation change until user zooms manually
+  useEffect(() => {
+    const handleResize = () => {
+      if (!manualZoomRef.current) {
+        setZoom(computeResponsiveZoom(window.innerWidth));
+      }
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+    };
+  }, []);
+
+  // Track active PDF blob URL and release on unmount
+  useEffect(() => {
+    activeBlobUrlRef.current = pdfResult?.blobUrl ?? null;
+  }, [pdfResult]);
+
+  useEffect(() => {
+    return () => {
+      if (activeBlobUrlRef.current) {
+        URL.revokeObjectURL(activeBlobUrlRef.current);
+      }
+    };
+  }, []);
+
   // Auto-save edits locally in browser
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      quotaWarnedRef.current = false;
     } catch {
-      // Ignore quota exceeded if large images uploaded
+      if (!quotaWarnedRef.current) {
+        quotaWarnedRef.current = true;
+        setToast('امتلأت مساحة الحفظ في المتصفح — قد لا تُحفظ الصور الكبيرة بعد التحديث.');
+      }
     }
   }, [data]);
 
@@ -134,18 +168,23 @@ export default function App() {
     setPdfError(null);
   };
 
-  const canShareFile =
-    typeof navigator !== 'undefined' &&
-    typeof navigator.canShare === 'function' &&
-    Boolean(pdfResult) &&
-    (() => {
-      try {
-        const testFile = new File([pdfResult!.blob], pdfResult!.filename, { type: 'application/pdf' });
-        return navigator.canShare({ files: [testFile] });
-      } catch {
-        return false;
-      }
-    })();
+  const canShareFile = useMemo(() => {
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.canShare !== 'function' ||
+      !pdfResult
+    ) {
+      return false;
+    }
+    try {
+      const testFile = new File([pdfResult.blob], pdfResult.filename, {
+        type: 'application/pdf',
+      });
+      return navigator.canShare({ files: [testFile] });
+    } catch {
+      return false;
+    }
+  }, [pdfResult]);
 
   const handleSharePdf = async () => {
     if (!pdfResult) return;
@@ -347,7 +386,10 @@ export default function App() {
                 <button
                   type="button"
                   aria-label="تصغير المعاينة"
-                  onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
+                  onClick={() => {
+                    manualZoomRef.current = true;
+                    setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))));
+                  }}
                   className="p-2 text-[#43555C] hover:bg-[#F1F4F5] transition-colors cursor-pointer"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
@@ -358,7 +400,10 @@ export default function App() {
                 <button
                   type="button"
                   aria-label="تكبير المعاينة"
-                  onClick={() => setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(2))))}
+                  onClick={() => {
+                    manualZoomRef.current = true;
+                    setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(2))));
+                  }}
                   className="p-2 text-[#43555C] hover:bg-[#F1F4F5] transition-colors cursor-pointer"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />

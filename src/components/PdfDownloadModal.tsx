@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { CheckCircle2, FileDown, Loader2, Printer, Share2, X } from 'lucide-react';
 import { GeneratedPdfResult } from '../utils/canvasPdfGenerator';
 
@@ -29,6 +29,20 @@ export const PdfDownloadModal: React.FC<PdfDownloadModalProps> = ({
   onShare,
   canShareFile,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !loading) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, loading, onClose]);
+
   if (!open) return null;
 
   const percent = progressTotal > 0 ? Math.round((progressCurrent / progressTotal) * 100) : 12;

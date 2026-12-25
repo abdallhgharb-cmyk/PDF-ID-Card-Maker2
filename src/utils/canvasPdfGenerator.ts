@@ -6,6 +6,7 @@ import {
   formatStudentCreditLine,
 } from '../data/defaultReport';
 import { JobCardData, ReportData } from '../types/report';
+import { sanitizeFilename, waitForFontsWithTimeout } from './reportHelpers';
 
 export interface GeneratedPdfResult {
   blob: Blob;
@@ -41,14 +42,6 @@ const THEME_EXTRAS = {
 
 const FONT_DISPLAY = '"Amiri", "Traditional Arabic", Georgia, serif';
 const FONT_BODY = '"IBM Plex Sans Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif';
-
-async function waitForFontsWithTimeout(ms = 1800): Promise<void> {
-  if (typeof document === 'undefined' || !document.fonts?.ready) return;
-  await Promise.race([
-    document.fonts.ready.catch(() => undefined),
-    new Promise((resolve) => window.setTimeout(resolve, ms)),
-  ]);
-}
 
 function loadImageSafe(src: string, timeoutMs = 4000): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -549,8 +542,11 @@ function drawImportancePage(data: ReportData, pageNumber: number, totalPages: nu
     ctx.fillText(title, PAGE_W - PAD_X - 52, y + 4);
     y += 58;
 
-    const itemH = 74;
-    const totalH = items.length * itemH;
+    const maxBottomY = PAGE_H - 112;
+    const availableH = maxBottomY - y;
+    const visibleItems = items.slice(0, 6);
+    const itemH = Math.max(54, Math.min(74, Math.floor(availableH / Math.max(1, visibleItems.length))));
+    const totalH = visibleItems.length * itemH;
     roundRectPath(ctx, PAD_X, y, CONTENT_W, totalH, 16);
     ctx.fillStyle = soft;
     ctx.fill();
@@ -558,7 +554,7 @@ function drawImportancePage(data: ReportData, pageNumber: number, totalPages: nu
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    items.forEach((pt, idx) => {
+    visibleItems.forEach((pt, idx) => {
       const iy = y + idx * itemH;
       if (idx > 0) {
         ctx.strokeStyle = border;
@@ -574,15 +570,20 @@ function drawImportancePage(data: ReportData, pageNumber: number, totalPages: nu
       ctx.font = `700 19px ${FONT_BODY}`;
       ctx.fillText(`0${idx + 1}`, PAGE_W - PAD_X - 24, iy + itemH / 2);
 
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(PAD_X + 18, iy + 4, CONTENT_W - 86, itemH - 8);
+      ctx.clip();
       ctx.fillStyle = '#1D323A';
-      ctx.font = `500 20px ${FONT_BODY}`;
+      ctx.font = `500 ${itemH < 64 ? 18 : 20}px ${FONT_BODY}`;
       const lines = wrapLines(ctx, pt, CONTENT_W - 104);
-      const lh = 28;
-      const ly = iy + itemH / 2 - ((lines.length - 1) * lh) / 2;
+      const lh = itemH < 64 ? 24 : 28;
+      const ly = iy + itemH / 2 - ((Math.min(lines.length, 2) - 1) * lh) / 2;
       lines.slice(0, 2).forEach((l, li) => ctx.fillText(l, PAGE_W - PAD_X - 72, ly + li * lh));
+      ctx.restore();
     });
 
-    y += totalH + 46;
+    y += totalH + 40;
   };
 
   drawImportanceBlock(
@@ -1115,54 +1116,62 @@ function drawJobCardCanvas(
   ctx.fillStyle = st.text;
   ctx.font = `700 ${compact ? 15.5 : 17}px ${FONT_BODY}`;
   ctx.fillText('المهام', x + w - 24, colStartY);
-  let ry = colStartY + (compact ? 26 : 30);
+  let ry = colStartY + (compact ? 24 : 30);
   ctx.fillStyle = '#233740';
-  ctx.font = `400 ${compact ? 14.5 : 15.5}px ${FONT_BODY}`;
-  const maxDuties = compact ? 5 : 5;
-  card.responsibilities.slice(0, maxDuties).forEach((item, idx) => {
-    ry = drawRtlParagraph(ctx, `${idx + 1}. ${item}`, x + w - 24, ry, colW, compact ? 22 : 25, 2);
-    ry += compact ? 6 : 10;
+  const dutyFont = compact ? 13.5 : 15;
+  const dutyLineH = compact ? 19 : 24;
+  const dutyGap = compact ? 4 : 9;
+  ctx.font = `400 ${dutyFont}px ${FONT_BODY}`;
+  const visibleResponsibilities = card.responsibilities.slice(0, compact ? 6 : 6);
+  visibleResponsibilities.forEach((item, idx) => {
+    ry = drawRtlParagraph(ctx, `${idx + 1}. ${item}`, x + w - 24, ry, colW, dutyLineH, 2);
+    ry += dutyGap;
   });
 
   ctx.fillStyle = st.text;
   ctx.font = `700 ${compact ? 15.5 : 17}px ${FONT_BODY}`;
   ctx.fillText('المسؤوليات', x + colW + 24, colStartY);
-  let ly = colStartY + (compact ? 26 : 30);
+  let ly = colStartY + (compact ? 24 : 30);
   ctx.fillStyle = '#233740';
-  ctx.font = `400 ${compact ? 14.5 : 15.5}px ${FONT_BODY}`;
+  ctx.font = `400 ${dutyFont}px ${FONT_BODY}`;
   card.coreDuties.slice(0, 4).forEach((item) => {
-    ly = drawRtlParagraph(ctx, `• ${item}`, x + colW + 24, ly, colW, compact ? 22 : 25, 2);
-    ly += compact ? 6 : 10;
+    ly = drawRtlParagraph(ctx, `• ${item}`, x + colW + 24, ly, colW, dutyLineH, 2);
+    ly += dutyGap;
   });
 
-  cy = Math.max(ry, ly) + (compact ? 10 : 18);
+  cy = Math.max(ry, ly) + (compact ? 8 : 16);
 
   // Authorities & KPIs row (shown when space allows)
-  if (cy < y + cardH - (card.note ? 115 : 65)) {
+  const reserveBottom = card.note ? 112 : 36;
+  if (cy < y + cardH - reserveBottom - 62) {
     ctx.strokeStyle = '#E5EBED';
     ctx.beginPath();
     ctx.moveTo(x + 24, cy);
     ctx.lineTo(x + w - 24, cy);
     ctx.stroke();
-    cy += 12;
+    cy += 10;
 
     ctx.fillStyle = st.text;
-    ctx.font = `700 ${compact ? 14.5 : 16}px ${FONT_BODY}`;
+    ctx.font = `700 ${compact ? 14 : 16}px ${FONT_BODY}`;
     ctx.fillText('الصلاحيات والحدود المهنية', x + w - 24, cy);
     ctx.fillText('مؤشرات التقييم', x + colW + 24, cy);
-    cy += 24;
+    cy += 22;
 
     ctx.fillStyle = '#3B4F57';
-    ctx.font = `400 ${compact ? 13.5 : 14.5}px ${FONT_BODY}`;
+    ctx.font = `400 ${compact ? 13 : 14.5}px ${FONT_BODY}`;
     let ay = cy;
     card.authorities.slice(0, 2).forEach((a) => {
-      ay = drawRtlParagraph(ctx, `• ${a}`, x + w - 24, ay, colW, compact ? 20 : 22, 2);
-      ay += 4;
+      if (ay + 18 <= y + cardH - reserveBottom) {
+        ay = drawRtlParagraph(ctx, `• ${a}`, x + w - 24, ay, colW, compact ? 18 : 22, 2);
+        ay += 4;
+      }
     });
     let ky = cy;
     card.kpis.slice(0, 2).forEach((k) => {
-      ky = drawRtlParagraph(ctx, `• ${k}`, x + colW + 24, ky, colW, compact ? 20 : 22, 2);
-      ky += 4;
+      if (ky + 18 <= y + cardH - reserveBottom) {
+        ky = drawRtlParagraph(ctx, `• ${k}`, x + colW + 24, ky, colW, compact ? 18 : 22, 2);
+        ky += 4;
+      }
     });
   }
 
@@ -1361,10 +1370,16 @@ function drawSupervisionPage(data: ReportData, pageNumber: number, totalPages: n
     ctx.font = `700 16px ${FONT_BODY}`;
     ctx.fillText(`${idx + 1}`, ix + itemW - 29, iy + 24);
 
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ix + 10, iy + 4, itemW - 68, 40);
+    ctx.clip();
     ctx.textAlign = 'right';
     ctx.fillStyle = THEME_EXTRAS.goldDeep;
-    ctx.font = `600 19px ${FONT_BODY}`;
-    ctx.fillText(item, ix + itemW - 56, iy + 24);
+    ctx.font = `600 18px ${FONT_BODY}`;
+    const gLine = wrapLines(ctx, item, itemW - 76)[0] || item;
+    ctx.fillText(gLine, ix + itemW - 56, iy + 24);
+    ctx.restore();
   });
 
   y += gH + 38;
@@ -1407,28 +1422,39 @@ function drawSupervisionPage(data: ReportData, pageNumber: number, totalPages: n
   const badgeColors = [palette.primary, THEME_EXTRAS.royal, THEME_EXTRAS.rose, THEME_EXTRAS.emerald, THEME_EXTRAS.gold, palette.primary, THEME_EXTRAS.rose];
   const rowSofts = [palette.soft, THEME_EXTRAS.royalSoft, THEME_EXTRAS.roseSoft, THEME_EXTRAS.emeraldSoft, THEME_EXTRAS.goldSoft, palette.soft, THEME_EXTRAS.roseSoft];
 
-  data.supervision.supervisorDuties.forEach((duty, idx) => {
-    const ry = y + idx * 74;
-    roundRectPath(ctx, PAD_X, ry, CONTENT_W, 58, 12);
+  const maxDutiesBottom = PAGE_H - 114;
+  const visibleDuties = data.supervision.supervisorDuties.slice(0, 8);
+  const dutyStep = Math.max(54, Math.min(74, Math.floor((maxDutiesBottom - y) / Math.max(1, visibleDuties.length))));
+  const dutyBoxH = Math.max(46, dutyStep - 14);
+
+  visibleDuties.forEach((duty, idx) => {
+    const ry = y + idx * dutyStep;
+    roundRectPath(ctx, PAD_X, ry, CONTENT_W, dutyBoxH, 12);
     ctx.fillStyle = rowSofts[idx % rowSofts.length];
     ctx.fill();
     ctx.strokeStyle = '#E0E7E9';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    roundRectPath(ctx, PAGE_W - PAD_X - 54, ry + 11, 36, 36, 8);
+    roundRectPath(ctx, PAGE_W - PAD_X - 54, ry + Math.round((dutyBoxH - 36) / 2), 36, 36, 8);
     ctx.fillStyle = badgeColors[idx % badgeColors.length];
     ctx.fill();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `700 18px ${FONT_BODY}`;
-    ctx.fillText(`${idx + 1}`, PAGE_W - PAD_X - 36, ry + 29);
+    ctx.fillText(`${idx + 1}`, PAGE_W - PAD_X - 36, ry + dutyBoxH / 2);
 
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(PAD_X + 18, ry + 4, CONTENT_W - 102, dutyBoxH - 8);
+    ctx.clip();
     ctx.textAlign = 'right';
     ctx.fillStyle = '#1D3036';
-    ctx.font = `600 21px ${FONT_BODY}`;
-    ctx.fillText(duty, PAGE_W - PAD_X - 72, ry + 29);
+    ctx.font = `600 20px ${FONT_BODY}`;
+    const dLine = wrapLines(ctx, duty, CONTENT_W - 108)[0] || duty;
+    ctx.fillText(dLine, PAGE_W - PAD_X - 72, ry + dutyBoxH / 2);
+    ctx.restore();
   });
 
   return canvas;
@@ -1473,53 +1499,70 @@ function drawConclusionPage(data: ReportData, pageNumber: number, totalPages: nu
 
   y += concH + 46;
 
-  // Recommendations
+  // Recommendations (bounded cleanly above references & signatures)
+  const sigY = PAGE_H - 300;
+  const sigW = (CONTENT_W - 44) / 2;
+  const sigH = 166;
+  const visibleRecs = data.recommendations.slice(0, 5);
+  const visibleRefs = data.references.slice(0, 5);
+
   ctx.fillStyle = THEME_EXTRAS.roseDeep;
   ctx.font = `700 30px ${FONT_DISPLAY}`;
   ctx.fillText('ثانياً: التوصيات', PAGE_W - PAD_X, y);
-  y += 54;
+  y += 50;
 
-  data.recommendations.forEach((rec, idx) => {
-    const bg = idx === 0 ? palette.soft : idx === 1 ? THEME_EXTRAS.roseSoft : THEME_EXTRAS.goldSoft;
-    const bd = idx === 0 ? palette.border : idx === 1 ? THEME_EXTRAS.roseBorder : THEME_EXTRAS.goldBorder;
-    const badge = idx === 0 ? palette.primary : idx === 1 ? THEME_EXTRAS.rose : THEME_EXTRAS.gold;
-    const rh = 104;
+  const refReserveH = Math.min(260, Math.max(146, visibleRefs.length * 52 + 42)) + 96;
+  const maxRecsBottom = sigY - refReserveH;
+  const recCount = Math.max(1, visibleRecs.length);
+  const recStep = Math.max(70, Math.min(122, Math.floor((maxRecsBottom - y) / recCount)));
+  const recBoxH = Math.max(60, recStep - 16);
 
-    roundRectPath(ctx, PAD_X, y, CONTENT_W, rh, 14);
+  visibleRecs.forEach((rec, idx) => {
+    const bg = idx % 3 === 0 ? palette.soft : idx % 3 === 1 ? THEME_EXTRAS.roseSoft : THEME_EXTRAS.goldSoft;
+    const bd = idx % 3 === 0 ? palette.border : idx % 3 === 1 ? THEME_EXTRAS.roseBorder : THEME_EXTRAS.goldBorder;
+    const badge = idx % 3 === 0 ? palette.primary : idx % 3 === 1 ? THEME_EXTRAS.rose : THEME_EXTRAS.gold;
+
+    roundRectPath(ctx, PAD_X, y, CONTENT_W, recBoxH, 14);
     ctx.fillStyle = bg;
     ctx.fill();
     ctx.strokeStyle = bd;
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    roundRectPath(ctx, PAGE_W - PAD_X - 56, y + 22, 36, 36, 8);
+    roundRectPath(ctx, PAGE_W - PAD_X - 56, y + Math.round((recBoxH - 36) / 2), 36, 36, 8);
     ctx.fillStyle = badge;
     ctx.fill();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `700 18px ${FONT_BODY}`;
-    ctx.fillText(`${idx + 1}`, PAGE_W - PAD_X - 38, y + 40);
+    ctx.fillText(`${idx + 1}`, PAGE_W - PAD_X - 38, y + recBoxH / 2);
 
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(PAD_X + 18, y + 6, CONTENT_W - 102, recBoxH - 12);
+    ctx.clip();
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
     ctx.fillStyle = '#1F3137';
-    ctx.font = `600 21px ${FONT_BODY}`;
-    drawRtlParagraph(ctx, rec, PAGE_W - PAD_X - 74, y + 20, CONTENT_W - 104, 33, 2);
-    y += rh + 22;
+    ctx.font = `600 ${recBoxH < 82 ? 18 : 20}px ${FONT_BODY}`;
+    drawRtlParagraph(ctx, rec, PAGE_W - PAD_X - 74, y + (recBoxH < 82 ? 14 : 18), CONTENT_W - 104, recBoxH < 82 ? 26 : 31, 2);
+    ctx.restore();
+    y += recStep;
   });
 
-  y += 28;
+  y += 22;
 
-  // References
+  // References (clamped cleanly above signature cards)
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   ctx.fillStyle = THEME_EXTRAS.royalDeep;
   ctx.font = `700 30px ${FONT_DISPLAY}`;
   ctx.fillText('ثالثاً: المراجع', PAGE_W - PAD_X, y);
-  y += 54;
+  y += 48;
 
-  const refH = Math.max(150, data.references.length * 64 + 44);
+  const maxRefH = Math.max(120, sigY - y - 28);
+  const refH = Math.min(maxRefH, Math.max(138, visibleRefs.length * 58 + 38));
   roundRectPath(ctx, PAD_X, y, CONTENT_W, refH, 16);
   ctx.fillStyle = THEME_EXTRAS.royalSoft;
   ctx.fill();
@@ -1527,18 +1570,22 @@ function drawConclusionPage(data: ReportData, pageNumber: number, totalPages: nu
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  let refY = y + 26;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(PAD_X + 18, y + 10, CONTENT_W - 36, refH - 20);
+  ctx.clip();
+  let refY = y + 22;
   ctx.fillStyle = THEME_EXTRAS.royalDeep;
-  ctx.font = `600 21px ${FONT_BODY}`;
-  data.references.forEach((ref, idx) => {
-    refY = drawRtlParagraph(ctx, `${idx + 1}.  ${ref}`, PAGE_W - PAD_X - 28, refY, CONTENT_W - 56, 34, 2);
-    refY += 16;
+  ctx.font = `600 19.5px ${FONT_BODY}`;
+  visibleRefs.forEach((ref, idx) => {
+    if (refY + 24 < y + refH - 8) {
+      refY = drawRtlParagraph(ctx, `${idx + 1}.  ${ref}`, PAGE_W - PAD_X - 28, refY, CONTENT_W - 56, 30, 2);
+      refY += 12;
+    }
   });
+  ctx.restore();
 
   // Signature cards pinned cleanly near bottom
-  const sigY = PAGE_H - 300;
-  const sigW = (CONTENT_W - 44) / 2;
-  const sigH = 166;
 
   // Student Card (Right)
   roundRectPath(ctx, PAGE_W - PAD_X - sigW, sigY, sigW, sigH, 16);
@@ -1774,7 +1821,7 @@ export async function generateColoredPdf(
     canvas.height = 0;
   }
 
-  const safeStudent = data.meta.studentName.trim().replace(/\s+/g, '-') || 'تكليف-القبالة';
+  const safeStudent = sanitizeFilename(data.meta.studentName, 'تكليف-القبالة');
   const filename = `تكليف-2-${safeStudent}.pdf`;
   const blob = pdf.output('blob');
   const blobUrl = URL.createObjectURL(blob);

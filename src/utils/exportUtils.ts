@@ -1,5 +1,12 @@
 import { ACCENT_PALETTES, formatStudentCreditLine } from '../data/defaultReport';
 import { ReportData, UploadedImageItem } from '../types/report';
+import {
+  canvasToBlobSafe,
+  computeScaledDimensions,
+  sanitizeFilename,
+  triggerBlobDownload,
+  waitForFontsWithTimeout,
+} from './reportHelpers';
 
 export function buildPlainTextReport(data: ReportData): string {
   const lines: string[] = [];
@@ -139,9 +146,7 @@ function wrapArabicText(
 }
 
 export async function downloadOrgChartPng(data: ReportData): Promise<void> {
-  if (document.fonts && document.fonts.ready) {
-    await document.fonts.ready;
-  }
+  await waitForFontsWithTimeout(1800);
 
   const palette = ACCENT_PALETTES[data.accent];
   const width = 1600;
@@ -152,9 +157,10 @@ export async function downloadOrgChartPng(data: ReportData): Promise<void> {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  ctx.direction = 'rtl';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, width, height);
+  try {
+    ctx.direction = 'rtl';
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
 
   // Top colorful gradient bar
   const topGrad = ctx.createLinearGradient(0, 0, width, 0);
@@ -281,8 +287,9 @@ export async function downloadOrgChartPng(data: ReportData): Promise<void> {
     ctx.fillText('الأقسام الطبية المساندة', 1290, 706);
     ctx.fillStyle = '#185E44';
     ctx.font = '600 17px "IBM Plex Sans Arabic", sans-serif';
-    h.supportDepts.forEach((d, idx) => {
-      ctx.fillText(`• ${d}`, 1290, 748 + idx * 38);
+    h.supportDepts.slice(0, 4).forEach((d, idx) => {
+      const label = wrapArabicText(ctx, `• ${d}`, 320)[0] || '';
+      ctx.fillText(label, 1290, 748 + idx * 38);
     });
 
     // Level 4: Midwifery team roles
@@ -372,7 +379,10 @@ export async function downloadOrgChartPng(data: ReportData): Promise<void> {
     ctx.fillText('الوحدات المساندة بالمركز', 1290, 610);
     ctx.fillStyle = '#185E44';
     ctx.font = '600 18px "IBM Plex Sans Arabic", sans-serif';
-    c.supportUnits.forEach((u, idx) => ctx.fillText(`• ${u}`, 1290, 662 + idx * 44));
+    c.supportUnits.slice(0, 3).forEach((u, idx) => {
+      const label = wrapArabicText(ctx, `• ${u}`, 320)[0] || '';
+      ctx.fillText(label, 1290, 662 + idx * 44);
+    });
 
     // Midwifery roles
     ctx.strokeStyle = '#D99AA8';
@@ -403,32 +413,37 @@ export async function downloadOrgChartPng(data: ReportData): Promise<void> {
   ctx.font = '700 21px "IBM Plex Sans Arabic", sans-serif';
   ctx.fillText(formatStudentCreditLine(data), width / 2, height - 77);
 
-  const link = document.createElement('a');
-  link.download = `الهيكل-التنظيمي-${data.meta.studentName.replace(/\s+/g, '-')}.png`;
-  link.href = canvas.toDataURL('image/png', 1.0);
-  link.click();
+  const blob = await canvasToBlobSafe(canvas, 'image/png');
+  const safeStudent = sanitizeFilename(data.meta.studentName, 'تكليف-القبالة');
+  triggerBlobDownload(blob, `الهيكل-التنظيمي-${safeStudent}.png`);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 export async function downloadStampedImagePng(
   item: UploadedImageItem,
   data: ReportData
 ): Promise<void> {
-  if (document.fonts && document.fonts.ready) {
-    await document.fonts.ready;
-  }
+  await waitForFontsWithTimeout(1800);
 
   const palette = ACCENT_PALETTES[data.accent];
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
-    el.onerror = reject;
+    el.onerror = () => reject(new Error('Image failed to load'));
     el.src = item.dataUrl;
   });
 
+  if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    throw new Error('Invalid image dimensions');
+  }
+
   const maxW = 1600;
-  const scale = img.naturalWidth > 0 ? Math.min(1.5, maxW / img.naturalWidth) : 1;
-  const drawW = Math.max(960, Math.round(img.naturalWidth * scale));
-  const drawH = Math.round((img.naturalHeight / img.naturalWidth) * drawW);
+  const scaled = computeScaledDimensions(img.naturalWidth, img.naturalHeight, maxW);
+  const drawW = Math.max(960, Math.min(maxW, scaled.width));
+  const drawH = Math.max(1, Math.round((img.naturalHeight / img.naturalWidth) * drawW));
   const barH = 92;
   const topH = item.stampPosition === 'top' || item.stampPosition === 'both' ? barH : 0;
   const bottomH = item.stampPosition === 'bottom' || item.stampPosition === 'both' ? barH : 0;
@@ -439,45 +454,53 @@ export async function downloadStampedImagePng(
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  ctx.direction = 'rtl';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  const credit = formatStudentCreditLine(data);
-
-  if (topH > 0) {
-    ctx.fillStyle = palette.primary;
-    ctx.fillRect(0, 0, canvas.width, topH);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+  try {
+    ctx.direction = 'rtl';
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 ${Math.max(18, Math.round(canvas.width * 0.017))}px "IBM Plex Sans Arabic", sans-serif`;
-    ctx.fillText(item.title || credit, canvas.width / 2, topH / 2 - (item.title ? 12 : 0));
-    if (item.title) {
-      ctx.font = `400 ${Math.max(15, Math.round(canvas.width * 0.0125))}px "IBM Plex Sans Arabic", sans-serif`;
-      ctx.fillStyle = '#E6F2F4';
-      ctx.fillText(data.meta.instituteName + '  ·  ' + data.meta.departmentName, canvas.width / 2, topH / 2 + 16);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const credit = formatStudentCreditLine(data);
+
+    if (topH > 0) {
+      ctx.fillStyle = palette.primary;
+      ctx.fillRect(0, 0, canvas.width, topH);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${Math.max(18, Math.round(canvas.width * 0.017))}px "IBM Plex Sans Arabic", sans-serif`;
+      const topLine = wrapArabicText(ctx, item.title || credit, canvas.width - 48)[0] || credit;
+      ctx.fillText(topLine, canvas.width / 2, topH / 2 - (item.title ? 12 : 0));
+      if (item.title) {
+        ctx.font = `400 ${Math.max(15, Math.round(canvas.width * 0.0125))}px "IBM Plex Sans Arabic", sans-serif`;
+        ctx.fillStyle = '#E6F2F4';
+        ctx.fillText(
+          `${data.meta.instituteName}  ·  ${data.meta.departmentName}`,
+          canvas.width / 2,
+          topH / 2 + 16
+        );
+      }
     }
+
+    ctx.drawImage(img, 0, topH, drawW, drawH);
+
+    if (bottomH > 0) {
+      const by = topH + drawH;
+      ctx.fillStyle = palette.soft;
+      ctx.fillRect(0, by, canvas.width, bottomH);
+      ctx.fillStyle = palette.primary;
+      ctx.fillRect(0, by, canvas.width, 3);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = palette.deep;
+      ctx.font = `600 ${Math.max(17, Math.round(canvas.width * 0.0155))}px "IBM Plex Sans Arabic", sans-serif`;
+      ctx.fillText(credit, canvas.width / 2, by + bottomH / 2);
+    }
+
+    const blob = await canvasToBlobSafe(canvas, 'image/png');
+    const safeName = sanitizeFilename(item.title, 'صورة-موقعة');
+    triggerBlobDownload(blob, `${safeName}.png`);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  ctx.drawImage(img, 0, topH, drawW, drawH);
-
-  if (bottomH > 0) {
-    const by = topH + drawH;
-    ctx.fillStyle = palette.soft;
-    ctx.fillRect(0, by, canvas.width, bottomH);
-    ctx.fillStyle = palette.primary;
-    ctx.fillRect(0, by, canvas.width, 3);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = palette.deep;
-    ctx.font = `600 ${Math.max(17, Math.round(canvas.width * 0.0155))}px "IBM Plex Sans Arabic", sans-serif`;
-    ctx.fillText(credit, canvas.width / 2, by + bottomH / 2);
-  }
-
-  const link = document.createElement('a');
-  const safeName = (item.title || 'صورة-موقعة').replace(/\s+/g, '-');
-  link.download = `${safeName}.png`;
-  link.href = canvas.toDataURL('image/png', 1.0);
-  link.click();
 }

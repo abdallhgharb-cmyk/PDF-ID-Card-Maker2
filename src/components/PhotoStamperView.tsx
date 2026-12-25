@@ -3,6 +3,7 @@ import { Download, ImagePlus, Trash2 } from 'lucide-react';
 import { formatStudentCreditLine } from '../data/defaultReport';
 import { ReportData, StampPosition, UploadedImageItem } from '../types/report';
 import { downloadStampedImagePng } from '../utils/exportUtils';
+import { compressImageFile } from '../utils/reportHelpers';
 
 interface PhotoStamperViewProps {
   data: ReportData;
@@ -29,24 +30,17 @@ export const PhotoStamperView: React.FC<PhotoStamperViewProps> = ({
     }
 
     Promise.all(
-      imageFiles.map(
-        (file, idx) =>
-          new Promise<UploadedImageItem>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => {
-              resolve({
-                id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-                dataUrl: String(reader.result),
-                title: file.name.replace(/\.[^.]+$/, '') || `مرفق مصوّر ${idx + 1}`,
-                caption: '',
-                stampPosition: 'bottom',
-                includeInPdf: true,
-              });
-            };
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          })
-      )
+      imageFiles.map(async (file, idx): Promise<UploadedImageItem> => {
+        const compressedDataUrl = await compressImageFile(file, 1600, 0.84);
+        return {
+          id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+          dataUrl: compressedDataUrl,
+          title: file.name.replace(/\.[^.]+$/, '') || `مرفق مصوّر ${idx + 1}`,
+          caption: '',
+          stampPosition: 'bottom',
+          includeInPdf: true,
+        };
+      })
     )
       .then((newItems) => {
         onUpdateImages([...data.uploadedImages, ...newItems]);
@@ -163,27 +157,35 @@ export const PhotoStamperView: React.FC<PhotoStamperViewProps> = ({
               <div className="p-4 space-y-3.5 flex-1 flex flex-col">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-[#43555C] mb-1">
+                    <label
+                      htmlFor={`img-title-${img.id}`}
+                      className="block text-xs font-medium text-[#43555C] mb-1"
+                    >
                       عنوان الصفحة / الصورة
                     </label>
                     <input
+                      id={`img-title-${img.id}`}
                       type="text"
                       value={img.title}
                       onChange={(e) => updateItem(img.id, { title: e.target.value })}
                       placeholder="مثال: مخطط الهيكل التنظيمي"
-                      className="w-full border border-[#CFD8DC] rounded-md px-3 py-1.5 text-sm text-[#142329] focus:outline-none focus:border-[#0F5C6E]"
+                      className="w-full border border-[#CFD8DC] rounded-md px-3 py-1.5 text-sm text-[#142329] focus:outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#43555C] mb-1">
+                    <label
+                      htmlFor={`img-pos-${img.id}`}
+                      className="block text-xs font-medium text-[#43555C] mb-1"
+                    >
                       موضع شريط الاسم
                     </label>
                     <select
+                      id={`img-pos-${img.id}`}
                       value={img.stampPosition}
                       onChange={(e) =>
                         updateItem(img.id, { stampPosition: e.target.value as StampPosition })
                       }
-                      className="w-full border border-[#CFD8DC] rounded-md px-3 py-1.5 text-sm text-[#142329] bg-white focus:outline-none focus:border-[#0F5C6E]"
+                      className="w-full border border-[#CFD8DC] rounded-md px-3 py-1.5 text-sm text-[#142329] bg-white focus:outline-none focus:border-[var(--accent)]"
                     >
                       <option value="bottom">أسفل الصورة</option>
                       <option value="top">أعلى الصورة</option>
@@ -193,15 +195,19 @@ export const PhotoStamperView: React.FC<PhotoStamperViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#43555C] mb-1">
+                  <label
+                    htmlFor={`img-cap-${img.id}`}
+                    className="block text-xs font-medium text-[#43555C] mb-1"
+                  >
                     وصف مختصر (اختياري)
                   </label>
                   <input
+                    id={`img-cap-${img.id}`}
                     type="text"
                     value={img.caption}
                     onChange={(e) => updateItem(img.id, { caption: e.target.value })}
                     placeholder="يظهر أسفل عنوان الصفحة عند التصدير لـ PDF"
-                    className="w-full border border-[#CFD8DC] rounded-md px-3 py-1.5 text-sm text-[#142329] focus:outline-none focus:border-[#0F5C6E]"
+                    className="w-full border border-[#CFD8DC] rounded-md px-3 py-1.5 text-sm text-[#142329] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
 
@@ -210,7 +216,7 @@ export const PhotoStamperView: React.FC<PhotoStamperViewProps> = ({
                     type="checkbox"
                     checked={img.includeInPdf}
                     onChange={(e) => updateItem(img.id, { includeInPdf: e.target.checked })}
-                    className="w-4 h-4 accent-[#0F5C6E]"
+                    className="w-4 h-4 accent-[var(--accent)]"
                   />
                   <span>تضمين هذه الصورة كصفحة مستقلة في ملف PDF</span>
                 </label>
