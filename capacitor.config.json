@@ -1,0 +1,12 @@
+{
+  "appId": "com.alrazi.midwiferypdf",
+  "appName": "تكليف قبالة",
+  "webDir": "dist",
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#eaf0f2"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

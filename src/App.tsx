@@ -13,14 +13,20 @@ import {
 import { EditorDrawer } from './components/EditorDrawer';
 import { JobCardBlock } from './components/JobCardBlock';
 import { OrgChartDiagram } from './components/OrgChartDiagram';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PdfDownloadModal } from './components/PdfDownloadModal';
 import { PhotoStamperView } from './components/PhotoStamperView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { ReportPages } from './components/ReportPages';
 import { ACCENT_PALETTES, DEFAULT_REPORT_DATA, formatStudentCreditLine } from './data/defaultReport';
 import { AccentTheme, ActiveTab, ReportData, UploadedImageItem } from './types/report';
 import { generateColoredPdf, GeneratedPdfResult } from './utils/canvasPdfGenerator';
 import { buildPlainTextReport, downloadOrgChartPng } from './utils/exportUtils';
-import { computeResponsiveZoom } from './utils/reportHelpers';
+import {
+  computeResponsiveZoom,
+  getAndroidFileBridge,
+  saveBlobOnNativeAndroid,
+} from './utils/reportHelpers';
 
 const STORAGE_KEY = 'fatima_midwifery_assignment_v2';
 
@@ -169,11 +175,9 @@ export default function App() {
   };
 
   const canShareFile = useMemo(() => {
-    if (
-      typeof navigator === 'undefined' ||
-      typeof navigator.canShare !== 'function' ||
-      !pdfResult
-    ) {
+    if (!pdfResult) return false;
+    if (getAndroidFileBridge()) return true;
+    if (typeof navigator === 'undefined' || typeof navigator.canShare !== 'function') {
       return false;
     }
     try {
@@ -188,6 +192,10 @@ export default function App() {
 
   const handleSharePdf = async () => {
     if (!pdfResult) return;
+    if (getAndroidFileBridge()) {
+      await saveBlobOnNativeAndroid(pdfResult.blob, pdfResult.filename, true);
+      return;
+    }
     try {
       const file = new File([pdfResult.blob], pdfResult.filename, { type: 'application/pdf' });
       await navigator.share({
@@ -217,13 +225,19 @@ export default function App() {
       });
       setPdfResult(result);
 
-      // Attempt immediate automatic download on Android Chrome / desktop
-      const anchor = document.createElement('a');
-      anchor.href = result.blobUrl;
-      anchor.download = result.filename;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
+      // On native Android APK, save directly to Downloads via AndroidFileBridge
+      if (getAndroidFileBridge()) {
+        await saveBlobOnNativeAndroid(result.blob, result.filename, false);
+        showToast(`تم حفظ ملف PDF في مجلد التنزيلات: ${result.filename}`);
+      } else {
+        // Attempt immediate automatic download on Android Chrome / desktop
+        const anchor = document.createElement('a');
+        anchor.href = result.blobUrl;
+        anchor.download = result.filename;
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      }
     } catch (err) {
       console.error('PDF generation failed:', err);
       setPdfError(
@@ -437,6 +451,8 @@ export default function App() {
               <PencilLine className="w-3.5 h-3.5" />
               <span>تعديل البيانات</span>
             </button>
+
+            <PWAInstallButton />
           </div>
         </div>
       </div>
@@ -620,6 +636,9 @@ export default function App() {
         onShare={handleSharePdf}
         canShareFile={canShareFile}
       />
+
+      {/* Offline Status Indicator */}
+      <OfflineIndicator />
 
       {/* Non-blocking Toast Notification */}
       {toast && (

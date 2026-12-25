@@ -79,7 +79,67 @@ export function canvasToBlobSafe(
   });
 }
 
+interface AndroidFileBridge {
+  saveAndOpenFile?: (base64Data: string, filename: string, mimeType: string) => void;
+  saveFile?: (base64Data: string, filename: string, mimeType: string) => void;
+}
+
+export function getAndroidFileBridge(): AndroidFileBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { AndroidFileBridge?: AndroidFileBridge }).AndroidFileBridge;
+  if (bridge && (typeof bridge.saveAndOpenFile === 'function' || typeof bridge.saveFile === 'function')) {
+    return bridge;
+  }
+  return null;
+}
+
+export function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      const commaIndex = result.indexOf(',');
+      resolve(commaIndex >= 0 ? result.slice(commaIndex + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to encode file'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function saveBlobOnNativeAndroid(
+  blob: Blob,
+  filename: string,
+  openShare = false
+): Promise<boolean> {
+  const bridge = getAndroidFileBridge();
+  if (!bridge) return false;
+  try {
+    const base64 = await blobToBase64(blob);
+    const mimeType = blob.type || 'application/octet-stream';
+    if (openShare && typeof bridge.saveAndOpenFile === 'function') {
+      bridge.saveAndOpenFile(base64, filename, mimeType);
+      return true;
+    }
+    if (typeof bridge.saveFile === 'function') {
+      bridge.saveFile(base64, filename, mimeType);
+      return true;
+    }
+    if (typeof bridge.saveAndOpenFile === 'function') {
+      bridge.saveAndOpenFile(base64, filename, mimeType);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const bridge = getAndroidFileBridge();
+  if (bridge) {
+    void saveBlobOnNativeAndroid(blob, filename, true);
+    return;
+  }
   const blobUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = blobUrl;

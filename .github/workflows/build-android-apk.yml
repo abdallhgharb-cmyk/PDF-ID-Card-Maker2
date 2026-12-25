@@ -1,0 +1,143 @@
+name: Build Signed Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build & Sign Offline Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Ensure ImageMagick is installed
+        run: |
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y imagemagick
+          fi
+
+      - name: Install web dependencies
+        run: npm ci || npm install
+
+      - name: Build offline PWA web bundle
+        run: npm run build
+
+      - name: Add Capacitor Android shell (offline-first)
+        run: |
+          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure icons, RTL manifest, offline PDF bridge & signing
+        env:
+          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_NAME: 1.0.${{ github.run_number }}
+        run: node scripts/configure-android.mjs
+
+      - name: Prepare Android release signing keystore
+        env:
+          SECRET_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KS_PATH="$RUNNER_TEMP/midwifery-release.jks"
+          if [ -n "$SECRET_KEYSTORE_BASE64" ] && [ -n "$SECRET_KEYSTORE_PASSWORD" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            echo "Using persistent GitHub Secrets keystore."
+            echo "$SECRET_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+            echo "ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$SECRET_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$SECRET_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "Generating self-signed release keystore for immediate installation."
+            GEN_PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -noprompt \
+              -keystore "$KS_PATH" \
+              -storetype PKCS12 \
+              -alias midwifery \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$GEN_PASS" \
+              -keypass "$GEN_PASS" \
+              -dname "CN=Midwifery PDF Assignment, OU=Academic, O=Al-Razi Institute, L=Yemen, C=YE"
+            echo "ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=midwifery" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$GEN_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build signed release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature & stage output
+        run: |
+          mkdir -p build-output
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "Release APK not found!"
+            ls -la android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          APK_DEST="build-output/midwifery-assignment-signed.apk"
+          cp "$APK_SRC" "$APK_DEST"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose "$APK_DEST"
+          fi
+          ls -lh "$APK_DEST"
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: midwifery-assignment-android-apk
+          path: build-output/midwifery-assignment-signed.apk
+          retention-days: 90
+
+      - name: Publish signed APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: منصة التكليف البحثي للقبالة — تطبيق أندرويد (APK)
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          body: |
+            نسخة أندرويد موقّعة وجاهزة للتثبيت وتعمل **بدون إنترنت بالكامل**.
+
+            ### طريقة التثبيت:
+            1. حمّل ملف **`midwifery-assignment-signed.apk`** من قسم **Assets** أدناه.
+            2. افتح الملف على جوال الأندرويد وفعّل خيار **السماح بالتثبيت من هذا المصدر** إذا ظهر.
+            3. افتح التطبيق **تكليف قبالة** وسيعمل معك بدون إنترنت مع حفظ ملفات PDF مباشرة في مجلد التنزيلات.
+
+            > ملاحظة: إذا لم تكن قد أضفت مفاتيح توقيع ثابتة في GitHub Secrets، فعند تحديث التطبيق لاحقاً قد تحتاج إلى حذف النسخة القديمة قبل تثبيت الجديدة.
+          files: build-output/midwifery-assignment-signed.apk
